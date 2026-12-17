@@ -32,9 +32,10 @@ for (const item of commandConfig) {
   });
 }
 
-program.parse(process.argv);
-
-// 如果没有参数，显示帮助信息
+// 如果没有参数，友好显示帮助信息并退出
 if (!process.argv.slice(2).length) {
   program.outputHelp();
+  process.exit(0);
 }
+
+program.parse(process.argv);
