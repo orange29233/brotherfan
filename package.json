@@ -8,6 +8,7 @@
   },
   "scripts": {
     "dev": "node index.js",
+    "build": "bun build index.js --outdir ./dist --target=node --format=cjs",
     "test": "echo \"Error: no test specified\" && exit 1"
   },
   "keywords": [

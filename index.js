@@ -2,11 +2,9 @@
 
 const program = require('commander');
 const commandConfig = require('./commandConfig.js');
-const path = require('path');
-const fs = require('fs');
+const packageJson = require('./package.json');
 
 // 从 package.json 读取版本号
-const packageJson = JSON.parse(fs.readFileSync(path.join(__dirname, 'package.json'), 'utf-8'));
 program.version(packageJson.version);
 
 // 注册命令配置中的命令
