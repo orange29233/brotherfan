@@ -1,3 +1,31 @@
+/**
+ * 从 commander 的 action 参数中取出选项对象
+ * 带位置参数的命令: (arg, options, command)
+ * 仅带选项的命令: (options, command)
+ */
+function extractOptions(args) {
+  const [first, second] = args;
+  return first && typeof first === 'object' ? first : second || {};
+}
+
+/**
+ * 执行模块入口，统一捕获同步异常与 Promise 拒绝
+ */
+function runModule(modulePath, options) {
+  try {
+    const result = require(modulePath)(options);
+    if (result && typeof result.catch === 'function') {
+      result.catch((err) => {
+        console.error('执行失败:', err);
+        process.exit(1);
+      });
+    }
+  } catch (err) {
+    console.error('执行失败:', err);
+    process.exit(1);
+  }
+}
+
 module.exports = [
   {
     command: 'sethost [domain]',
@@ -8,13 +36,7 @@ module.exports = [
       ['-t, --test', '测试 GitHub 核心域名的当前访问延迟与解析 IP'],
     ],
     action: (...args) => {
-      try {
-        const options = (typeof args[0] === 'object' && args[0] !== null) ? args[0] : (args[1] || {});
-        require('./src/modules/sethost/index.js')(options);
-      } catch (err) {
-        console.error('执行失败:', err);
-        process.exit(1);
-      }
+      runModule('./src/modules/sethost/index.js', extractOptions(args));
     },
   },
   {
@@ -30,26 +52,16 @@ module.exports = [
       ['-c, --copy', '将报告直接复制到系统剪贴板'],
       ['-g, --group', '按 Conventional Commits 规范智能分组展示'],
     ],
-    action: (options) => {
-      try {
-        require('./src/modules/report/index.js').main(options);
-      } catch (err) {
-        console.error('执行失败:', err);
-        process.exit(1);
-      }
+    action: (...args) => {
+      runModule('./src/modules/report/index.js', extractOptions(args));
     },
   },
   {
     command: 'speed',
     alias: 'sp',
     description: '测试 GitHub 各项核心服务的连接速度与解析 IP',
-    action: () => {
-      try {
-        require('./src/modules/speed/index.js')();
-      } catch (err) {
-        console.error('执行失败:', err);
-        process.exit(1);
-      }
+    action: (...args) => {
+      runModule('./src/modules/speed/index.js', extractOptions(args));
     },
   },
 ];

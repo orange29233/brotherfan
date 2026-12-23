@@ -25,9 +25,7 @@ for (const item of commandConfig) {
   // - 有位置参数时: (arg1, ..., options, command)
   // - 仅有选项时: (options, command)
   // 透传所有参数，让 action 自己决定如何取值
-  cmd.action((...args) => {
-    item.action(...args);
-  });
+  cmd.action(item.action);
 }
 
 // 如果没有参数，友好显示帮助信息并退出

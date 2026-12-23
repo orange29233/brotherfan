@@ -4,8 +4,8 @@
  * email: orange29233@126.com
  */
 
-const fs = require("fs").promises;
-const fsSync = require("fs");
+const fs = require("fs");
+const fsp = fs.promises;
 const os = require("os");
 const path = require("path");
 const { execSync } = require("child_process");
@@ -40,6 +40,29 @@ function getHostsPath() {
  */
 function getBackupPath() {
   return `${getHostsPath()}.fan.bak`;
+}
+
+/**
+ * 构造匹配 GitHub hosts 区块的正则
+ * @param {boolean} withNewlines 是否包含区块前后的换行符
+ */
+function buildBlockRegex(withNewlines) {
+  const body = `${START_MARKER}[\\s\\S]*?${END_MARKER}`;
+  return new RegExp(withNewlines ? `\\n?${body}\\n?` : body, "g");
+}
+
+/**
+ * 读取 hosts 文件内容
+ */
+async function readHostsFile(hostPath) {
+  return fsp.readFile(hostPath, "utf-8");
+}
+
+/**
+ * 写入 hosts 文件内容
+ */
+async function writeHostsFile(hostPath, content) {
+  await fsp.writeFile(hostPath, content, "utf-8");
 }
 
 /**
@@ -100,16 +123,16 @@ async function restoreHostsFile() {
   const backupPath = getBackupPath();
 
   try {
-    const data = await fs.readFile(hostPath, "utf-8");
-    const regex = new RegExp(`\\n?${START_MARKER}[\\s\\S]*?${END_MARKER}\\n?`, "g");
+    const data = await readHostsFile(hostPath);
+    const regex = buildBlockRegex(true);
 
     if (regex.test(data)) {
       const cleanedContent = data.replace(regex, "\n").trim() + "\n";
-      await fs.writeFile(hostPath, cleanedContent, "utf-8");
+      await writeHostsFile(hostPath, cleanedContent);
       console.log(chalk.green("✓ 已成功清除本地 hosts 中的 GitHub 配置区块"));
-    } else if (fsSync.existsSync(backupPath)) {
-      const backupData = await fs.readFile(backupPath, "utf-8");
-      await fs.writeFile(hostPath, backupData, "utf-8");
+    } else if (fs.existsSync(backupPath)) {
+      const backupData = await fsp.readFile(backupPath, "utf-8");
+      await writeHostsFile(hostPath, backupData);
       console.log(chalk.green("✓ 已从备份文件成功还原 hosts"));
     } else {
       console.log(chalk.yellow("! 本地 hosts 文件中未发现 sethost 设置的 GitHub 配置区块"));
@@ -132,18 +155,18 @@ async function updateHostsFile(githubDns) {
   const backupPath = getBackupPath();
 
   try {
-    const data = await fs.readFile(hostPath, "utf-8");
+    const data = await readHostsFile(hostPath);
 
     // 自动备份原始文件（如果备份不存在或内容不同）
     try {
-      await fs.writeFile(backupPath, data, "utf-8");
+      await fsp.writeFile(backupPath, data, "utf-8");
       console.log(chalk.gray(`  已备份原有配置至: ${backupPath}`));
-    } catch (e) {
+    } catch {
       // 备份失败不阻塞主流程
     }
 
     let newContent;
-    const regex = new RegExp(`${START_MARKER}[\\s\\S]*?${END_MARKER}`, "g");
+    const regex = buildBlockRegex(false);
     const matched = data.match(regex);
 
     if (matched) {
@@ -154,7 +177,7 @@ async function updateHostsFile(githubDns) {
       newContent = data.trim() + "\n\n" + START_MARKER + "\n" + githubDns.trim() + "\n" + END_MARKER + "\n";
     }
 
-    await fs.writeFile(hostPath, newContent, "utf-8");
+    await writeHostsFile(hostPath, newContent);
     console.log(chalk.green("✓ hosts 文件更新成功"));
     console.log(chalk.gray(`  文件路径: ${hostPath}`));
 

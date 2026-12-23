@@ -6,13 +6,13 @@ const chalk = require("chalk");
  * 测速目标域名列表（涵盖 GitHub 核心交互场景）
  */
 const SPEED_TARGETS = [
-  { name: "GitHub 官网/网页", domain: "github.com", path: "/" },
-  { name: "GitHub API 接口", domain: "api.github.com", path: "/" },
-  { name: "Raw 文件/脚本下载", domain: "raw.githubusercontent.com", path: "/" },
-  { name: "静态资源 CDN", domain: "github.githubassets.com", path: "/" },
-  { name: "Release 附件下载", domain: "objects.githubusercontent.com", path: "/" },
-  { name: "源码包下载服务", domain: "codeload.github.com", path: "/" },
-  { name: "Gist 代码片段", domain: "gist.github.com", path: "/" },
+  { name: "GitHub 官网/网页", domain: "github.com" },
+  { name: "GitHub API 接口", domain: "api.github.com" },
+  { name: "Raw 文件/脚本下载", domain: "raw.githubusercontent.com" },
+  { name: "静态资源 CDN", domain: "github.githubassets.com" },
+  { name: "Release 附件下载", domain: "objects.githubusercontent.com" },
+  { name: "源码包下载服务", domain: "codeload.github.com" },
+  { name: "Gist 代码片段", domain: "gist.github.com" },
 ];
 
 /**
@@ -65,7 +65,7 @@ async function testSingleTarget(target) {
   // 2. 发起 HTTPS 请求测量往返延迟 (RTT)
   const startTime = Date.now();
   try {
-    const response = await axios.get(`https://${target.domain}${target.path}`, {
+    const response = await axios.get(`https://${target.domain}/`, {
       timeout: 5000,
       headers: {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
@@ -119,10 +119,8 @@ function formatRating(rating) {
       return chalk.yellow("! 一般");
     case "较慢":
       return chalk.magenta("! 较慢");
-    case "超时":
-    case "阻断":
-    case "异常":
     default:
+      // 超时 / 阻断 / 异常
       return chalk.red(`✗ ${rating}`);
   }
 }
@@ -162,23 +160,23 @@ async function runSpeedTest() {
   let totalLatency = 0;
 
   results.forEach((item) => {
-    const latencyStr = item.ok ? `${item.latency} ms` : "-";
-    const coloredLatency = item.ok
-      ? item.latency < 200
-        ? chalk.green(latencyStr)
-        : chalk.yellow(latencyStr)
-      : chalk.red(latencyStr);
-
     if (item.ok) {
       successCount++;
       totalLatency += item.latency;
     }
 
+    const latencyText = padVisualEnd(item.ok ? `${item.latency} ms` : "-", colLatency);
+    const coloredLatency = item.ok
+      ? item.latency < 200
+        ? chalk.green(latencyText)
+        : chalk.yellow(latencyText)
+      : chalk.red(latencyText);
+
     const row =
       padVisualEnd(item.name, colName) +
       padVisualEnd(item.domain, colDomain) +
       padVisualEnd(item.ip, colIp) +
-      padVisualEnd(item.ok ? `${item.latency} ms` : "-", colLatency) +
+      coloredLatency +
       formatRating(item.rating);
 
     console.log(row);
@@ -217,4 +215,3 @@ async function runSpeedTest() {
 }
 
 module.exports = runSpeedTest;
-module.exports.testSingleTarget = testSingleTarget;

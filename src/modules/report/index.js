@@ -1,10 +1,13 @@
 #!/usr/bin/env node
 
-const { execFileSync, spawn } = require("child_process");
+const { execFile, execFileSync, spawn } = require("child_process");
+const { promisify } = require("util");
 const fs = require("fs");
 const path = require("path");
 const os = require("os");
 const chalk = require("chalk");
+
+const execFileAsync = promisify(execFile);
 
 /**
  * 配置文件路径
@@ -75,7 +78,7 @@ function getDefaultGitAuthor(cwd = process.cwd()) {
       stdio: ["pipe", "pipe", "ignore"],
     });
     return author.trim();
-  } catch (e) {
+  } catch {
     return "";
   }
 }
@@ -107,16 +110,18 @@ function daysBetween(start, end) {
 /**
  * 解析命令行参数
  */
+const ARG_KEYS = ["startDate", "endDate", "author", "output", "dir"];
+const FLAG_KEYS = ["copy", "group"];
+
 function parseArgs(options = {}) {
   const params = {};
 
-  if (options.startDate) params.startDate = options.startDate;
-  if (options.endDate) params.endDate = options.endDate;
-  if (options.author) params.author = options.author;
-  if (options.output) params.output = options.output;
-  if (options.dir) params.dir = options.dir;
-  if (options.copy) params.copy = Boolean(options.copy);
-  if (options.group) params.group = Boolean(options.group);
+  ARG_KEYS.forEach((key) => {
+    if (options[key]) params[key] = options[key];
+  });
+  FLAG_KEYS.forEach((key) => {
+    params[key] = Boolean(options[key]);
+  });
 
   return params;
 }
@@ -246,9 +251,9 @@ function checkRepoExists(repoPath) {
  * 修复前：--before 只匹配到当天 00:00，导致最后一天提交被漏掉
  * 修复后：涵盖截至日期的 23:59:59
  */
-function getGitLogs(repoPath, startDate, endDate, author) {
+async function getGitLogs(repoPath, startDate, endDate, author) {
   try {
-    const output = execFileSync(
+    const { stdout } = await execFileAsync(
       "git",
       [
         "-c",
@@ -268,10 +273,20 @@ function getGitLogs(repoPath, startDate, endDate, author) {
         maxBuffer: 1024 * 1024 * 10,
       }
     );
-    return output.trim();
+    return stdout.trim();
   } catch (error) {
     throw new Error(`Git 命令执行失败: ${error.message}`);
   }
+}
+
+/**
+ * 向指定分组的提交列表中追加内容（列表不存在则创建）
+ */
+function pushCommits(bucket, key, commits) {
+  if (!bucket[key]) {
+    bucket[key] = [];
+  }
+  bucket[key].push(...commits);
 }
 
 /**
@@ -284,9 +299,7 @@ function parseGitOutput(output, repoName) {
     return aggregated;
   }
 
-  const lines = output.split("\n").filter((line) => line.trim());
-
-  lines.forEach((line) => {
+  output.split("\n").forEach((line) => {
     // 格式: "2024-09-01 : feat: 添加用户登录功能"
     const match = line.match(/^(\d{4}-\d{2}-\d{2})\s*:\s*(.+)$/);
     if (match) {
@@ -294,14 +307,25 @@ function parseGitOutput(output, repoName) {
       if (!aggregated[date]) {
         aggregated[date] = {};
       }
-      if (!aggregated[date][repoName]) {
-        aggregated[date][repoName] = [];
-      }
-      aggregated[date][repoName].push(message.trim());
+      pushCommits(aggregated[date], repoName, [message.trim()]);
     }
   });
 
   return aggregated;
+}
+
+/**
+ * 合并多个仓库的聚合数据（避免同名仓库或重复合并时数组被覆盖）
+ */
+function mergeAggregated(target, source) {
+  Object.entries(source).forEach(([date, projects]) => {
+    if (!target[date]) {
+      target[date] = {};
+    }
+    Object.entries(projects).forEach(([projectKey, commits]) => {
+      pushCommits(target[date], projectKey, commits);
+    });
+  });
 }
 
 /**
@@ -318,14 +342,14 @@ function reportTitle(startDate, endDate) {
  * Conventional Commits 分组类别定义
  */
 const COMMIT_GROUPS = [
-  { key: "feat", label: "✨ 新增功能 (Features)", reg: /^feat(\(.*\))?:/i },
-  { key: "fix", label: "🐛 缺陷修复 (Bug Fixes)", reg: /^(fix|bugfix)(\(.*\))?:/i },
-  { key: "docs", label: "📝 文档更新 (Documentation)", reg: /^docs(\(.*\))?:/i },
-  { key: "style", label: "💄 样式美化 (Styles)", reg: /^style(\(.*\))?:/i },
-  { key: "refactor", label: "♻️ 代码重构 (Refactoring)", reg: /^refactor(\(.*\))?:/i },
-  { key: "perf", label: "⚡ 性能优化 (Performance)", reg: /^perf(\(.*\))?:/i },
-  { key: "chore", label: "🔧 工程与构建 (Chore/Build/Test)", reg: /^(chore|test|ci|build)(\(.*\))?:/i },
-  { key: "other", label: "📌 其他提交 (Others)", reg: /.*/ },
+  { label: "✨ 新增功能 (Features)", reg: /^feat(\(.*\))?:/i },
+  { label: "🐛 缺陷修复 (Bug Fixes)", reg: /^(fix|bugfix)(\(.*\))?:/i },
+  { label: "📝 文档更新 (Documentation)", reg: /^docs(\(.*\))?:/i },
+  { label: "💄 样式美化 (Styles)", reg: /^style(\(.*\))?:/i },
+  { label: "♻️ 代码重构 (Refactoring)", reg: /^refactor(\(.*\))?:/i },
+  { label: "⚡ 性能优化 (Performance)", reg: /^perf(\(.*\))?:/i },
+  { label: "🔧 工程与构建 (Chore/Build/Test)", reg: /^(chore|test|ci|build)(\(.*\))?:/i },
+  { label: "📌 其他提交 (Others)", reg: /.*/ },
 ];
 
 /**
@@ -335,14 +359,9 @@ function categorizeCommits(commits) {
   const categorized = {};
 
   commits.forEach((msg) => {
-    let matchedGroup = COMMIT_GROUPS.find((g) => g.reg.test(msg));
-    if (!matchedGroup) {
-      matchedGroup = COMMIT_GROUPS[COMMIT_GROUPS.length - 1]; // other
-    }
-    if (!categorized[matchedGroup.label]) {
-      categorized[matchedGroup.label] = [];
-    }
-    categorized[matchedGroup.label].push(msg);
+    // 最后一组正则 /.*/ 兜底，find 必然命中
+    const group = COMMIT_GROUPS.find((g) => g.reg.test(msg));
+    pushCommits(categorized, group.label, [msg]);
   });
 
   return categorized;
@@ -423,7 +442,7 @@ function copyToClipboard(text) {
 /**
  * 主函数
  */
-function main(options = {}) {
+async function main(options = {}) {
   try {
     const CONFIG = readConfig();
     const args = parseArgs(options);
@@ -450,43 +469,34 @@ function main(options = {}) {
     console.log(`仓库数量: ${chalk.yellow(repos.length)}\n`);
 
     const aggregatedData = {};
-    const results = [];
 
-    repos.forEach((repoPath) => {
-      const repoName = path.basename(repoPath);
+    // 各仓库的 git log 并发执行，避免多仓库场景串行等待
+    const results = await Promise.all(
+      repos.map(async (repoPath) => {
+        const repoName = path.basename(repoPath);
 
-      if (!checkRepoExists(repoPath)) {
-        const error = `仓库路径不存在或不是有效 Git 仓库: ${repoPath}`;
-        console.error(chalk.red(`✗ ${error}`));
-        results.push({ repoName, ok: false, error });
-        return;
-      }
+        if (!checkRepoExists(repoPath)) {
+          const error = `仓库路径不存在或不是有效 Git 仓库: ${repoPath}`;
+          console.error(chalk.red(`✗ ${error}`));
+          return { repoName, ok: false, error };
+        }
 
-      try {
-        const gitOutput = getGitLogs(repoPath, startDate, endDate, author);
-        const repoData = parseGitOutput(gitOutput, repoName);
+        try {
+          const gitOutput = await getGitLogs(repoPath, startDate, endDate, author);
+          const repoData = parseGitOutput(gitOutput, repoName);
 
-        // 合并数据：避免同名仓库或重复合并时数组被覆盖
-        Object.entries(repoData).forEach(([date, projects]) => {
-          if (!aggregatedData[date]) {
-            aggregatedData[date] = {};
-          }
-          Object.entries(projects).forEach(([projectKey, commits]) => {
-            if (!aggregatedData[date][projectKey]) {
-              aggregatedData[date][projectKey] = [];
-            }
-            aggregatedData[date][projectKey].push(...commits);
-          });
-        });
+          // 合并数据：避免同名仓库或重复合并时数组被覆盖
+          mergeAggregated(aggregatedData, repoData);
 
-        console.log(chalk.green(`✓ ${repoName}: 记录收集完成`));
-        results.push({ repoName, ok: true });
-      } catch (error) {
-        const errorMsg = `处理仓库 ${repoName} 时出错: ${error.message}`;
-        console.error(chalk.red(`✗ ${errorMsg}`));
-        results.push({ repoName, ok: false, error: errorMsg });
-      }
-    });
+          console.log(chalk.green(`✓ ${repoName}: 记录收集完成`));
+          return { repoName, ok: true };
+        } catch (error) {
+          const errorMsg = `处理仓库 ${repoName} 时出错: ${error.message}`;
+          console.error(chalk.red(`✗ ${errorMsg}`));
+          return { repoName, ok: false, error: errorMsg };
+        }
+      })
+    );
 
     // 生成 Markdown 报告
     const report = generateReport(aggregatedData, startDate, endDate, {
@@ -533,17 +543,4 @@ if (require.main === module) {
   main();
 }
 
-module.exports = {
-  getDefaultDateRange,
-  parseArgs,
-  daysBetween,
-  checkRepoExists,
-  scanGitRepos,
-  resolveAllRepos,
-  getGitLogs,
-  parseGitOutput,
-  reportTitle,
-  categorizeCommits,
-  generateReport,
-  main,
-};
+module.exports = main;
